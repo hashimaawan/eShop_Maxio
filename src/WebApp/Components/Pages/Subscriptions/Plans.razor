@@ -1,0 +1,113 @@
+@page "/subscriptions"
+@using Microsoft.AspNetCore.Components.Authorization
+@inject NavigationManager Nav
+@inject SubscriptionsService Subscriptions
+@attribute [StreamRendering]
+
+<PageTitle>Subscription Plans | AdventureWorks</PageTitle>
+<SectionContent SectionName="page-header-title">Subscription plans</SectionContent>
+<SectionContent SectionName="page-header-subtitle">Subscribe to a recurring plan and manage it from your account.</SectionContent>
+
+<div class="subscriptions-plans">
+    @if (errorMessage is not null)
+    {
+        <p class="subscription-error">@errorMessage</p>
+    }
+    @if (confirmation is not null)
+    {
+        <p class="subscription-confirmation">
+            Subscribed to <strong>@confirmation.ProductName</strong> — state <strong>@confirmation.State</strong>,
+            next billing @(confirmation.NextAssessmentAt?.ToString("d") ?? "n/a").
+            <a href="user/subscriptions">View my subscriptions</a>.
+        </p>
+    }
+
+    @if (plans is null)
+    {
+        <p>Loading…</p>
+    }
+    else if (plans.Length == 0)
+    {
+        <p>No plans are currently available.</p>
+    }
+    else
+    {
+        <div class="plan-cards">
+            @foreach (var plan in plans)
+            {
+                <div class="plan-card" @key="plan.Handle">
+                    <h2>@plan.Name</h2>
+                    <p class="plan-price">$@plan.Price.ToString("0.00") <span>/ @plan.IntervalUnit</span></p>
+                    @if (!string.IsNullOrWhiteSpace(plan.Description))
+                    {
+                        <p class="plan-description">@plan.Description</p>
+                    }
+                    <AuthorizeView>
+                        <Authorized>
+                            <form method="post" data-enhance>
+                                <input type="hidden" name="_handler" value="subscribe" />
+                                <AntiforgeryToken />
+                                <button type="submit" class="button button-primary"
+                                        name="SubscribeHandle" value="@plan.Handle">
+                                    Subscribe
+                                </button>
+                            </form>
+                        </Authorized>
+                        <NotAuthorized>
+                            <a class="button button-secondary" href="@LoginUrl">Sign in to subscribe</a>
+                        </NotAuthorized>
+                    </AuthorizeView>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+<form @formname="subscribe" @onsubmit="@SubscribeAsync"></form>
+
+@code {
+    private PlanInfo[]? plans;
+    private SubscriptionInfo? confirmation;
+    private string? errorMessage;
+
+    private string LoginUrl => $"user/login?returnUrl={Uri.EscapeDataString("subscriptions")}";
+
+    [SupplyParameterFromForm]
+    public string? SubscribeHandle { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPlansAsync();
+    }
+
+    private async Task LoadPlansAsync()
+    {
+        try
+        {
+            plans = await Subscriptions.GetPlansAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Could not load plans: {ex.Message}";
+        }
+    }
+
+    private async Task SubscribeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(SubscribeHandle))
+        {
+            return;
+        }
+
+        try
+        {
+            confirmation = await Subscriptions.SubscribeAsync(SubscribeHandle);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Subscribe failed: {ex.Message}";
+        }
+
+        await LoadPlansAsync();
+    }
+}

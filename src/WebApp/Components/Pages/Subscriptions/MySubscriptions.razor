@@ -1,0 +1,257 @@
+@page "/user/subscriptions"
+@attribute [Authorize]
+@attribute [StreamRendering]
+@inject SubscriptionsService Subscriptions
+
+<PageTitle>My Subscriptions | AdventureWorks</PageTitle>
+<SectionContent SectionName="page-header-title">My subscriptions</SectionContent>
+
+<div class="my-subscriptions">
+    @if (errorMessage is not null)
+    {
+        <p class="subscription-error">@errorMessage</p>
+    }
+    @if (statusMessage is not null)
+    {
+        <p class="subscription-confirmation">@statusMessage</p>
+    }
+
+    @if (subscriptions is null)
+    {
+        <p>Loading…</p>
+    }
+    else if (subscriptions.Length == 0)
+    {
+        <p>You have no subscriptions yet. <a href="subscriptions">Browse plans</a>.</p>
+    }
+    else
+    {
+        @foreach (var sub in subscriptions)
+        {
+            var balance = usageBalances.TryGetValue(sub.SubscriptionId, out var b) ? b : (int?)null;
+            var targets = OtherPlans(sub.ProductHandle);
+            <div class="subscription-card" @key="sub.SubscriptionId">
+                <div class="subscription-summary">
+                    <h2>@(sub.ProductName ?? sub.ProductHandle)</h2>
+                    <p>State: <strong class="status @sub.State">@sub.State</strong>
+                        @if (sub.CancelAtEndOfPeriod)
+                        {
+                            <span> (cancels at period end @(sub.CurrentPeriodEndsAt?.ToString("d")))</span>
+                        }
+                    </p>
+                    <p>Price: $@sub.Price.ToString("0.00") · Next billing: @(sub.NextAssessmentAt?.ToString("d") ?? "n/a")</p>
+                    <p>Metered usage this period: <strong>@(balance?.ToString() ?? "—")</strong> units</p>
+                </div>
+
+                <div class="subscription-actions">
+                    <h3>Report usage</h3>
+                    <form method="post" data-enhance>
+                        <input type="hidden" name="_handler" value="report-usage" />
+                        <AntiforgeryToken />
+                        <input type="hidden" name="UsageSubscriptionId" value="@sub.SubscriptionId" />
+                        <input type="number" name="UsageQuantity" value="1" min="1" aria-label="usage quantity" />
+                        <input type="text" name="UsageMemo" placeholder="memo (optional)" aria-label="usage memo" />
+                        <button type="submit" class="button button-secondary">Record usage</button>
+                    </form>
+
+                    <h3>Lifecycle</h3>
+                    <div class="lifecycle-buttons">
+                        @foreach (var (action, timing, label) in LifecycleActions)
+                        {
+                            <form method="post" data-enhance>
+                                <input type="hidden" name="_handler" value="lifecycle" />
+                                <AntiforgeryToken />
+                                <input type="hidden" name="LifecycleSubscriptionId" value="@sub.SubscriptionId" />
+                                <input type="hidden" name="LifecycleAction" value="@action" />
+                                <input type="hidden" name="LifecycleTiming" value="@timing" />
+                                <button type="submit" class="button button-secondary">@label</button>
+                            </form>
+                        }
+                    </div>
+
+                    @if (targets.Length > 0)
+                    {
+                        <h3>Change plan</h3>
+                        <form method="post" data-enhance>
+                            <input type="hidden" name="_handler" value="plan-preview" />
+                            <AntiforgeryToken />
+                            <input type="hidden" name="ChangeSubscriptionId" value="@sub.SubscriptionId" />
+                            <select name="ChangeTarget" aria-label="target plan">
+                                @foreach (var t in targets)
+                                {
+                                    <option value="@t.Handle">@t.Name ($@t.Price.ToString("0.00"))</option>
+                                }
+                            </select>
+                            <select name="ChangeTiming" aria-label="timing">
+                                <option value="now">Now (prorated)</option>
+                                <option value="renewal">At renewal</option>
+                            </select>
+                            <button type="submit" class="button button-secondary">Preview</button>
+                        </form>
+
+                        @if (preview is not null && previewSubscriptionId == sub.SubscriptionId)
+                        {
+                            <div class="plan-preview">
+                                <p>
+                                    @preview.OldProductHandle → <strong>@preview.NewProductHandle</strong> (@preview.Timing)<br />
+                                    @if (preview.Timing == "now")
+                                    {
+                                        <span>Prorated charge: $@((preview.ChargeInCents / 100m).ToString("0.00")),
+                                        credit: $@((preview.CreditAppliedInCents / 100m).ToString("0.00")),
+                                        due now: $@((preview.PaymentDueInCents / 100m).ToString("0.00"))</span>
+                                    }
+                                    else
+                                    {
+                                        <span>New plan price from next period: $@((preview.NewPlanPriceInCents / 100m).ToString("0.00")),
+                                        effective @(preview.EffectiveDate?.ToString("d"))</span>
+                                    }
+                                </p>
+                                <form method="post" data-enhance>
+                                    <input type="hidden" name="_handler" value="plan-commit" />
+                                    <AntiforgeryToken />
+                                    <input type="hidden" name="ChangeSubscriptionId" value="@sub.SubscriptionId" />
+                                    <input type="hidden" name="ChangeTarget" value="@preview.NewProductHandle" />
+                                    <input type="hidden" name="ChangeTiming" value="@preview.Timing" />
+                                    <input type="hidden" name="ExpectedCharge" value="@preview.ChargeInCents" />
+                                    <button type="submit" class="button button-primary">Confirm change</button>
+                                </form>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        }
+    }
+</div>
+
+<form @formname="report-usage" @onsubmit="@ReportUsageAsync"></form>
+<form @formname="lifecycle" @onsubmit="@LifecycleAsync"></form>
+<form @formname="plan-preview" @onsubmit="@PreviewPlanChangeAsync"></form>
+<form @formname="plan-commit" @onsubmit="@CommitPlanChangeAsync"></form>
+
+@code {
+    private SubscriptionInfo[]? subscriptions;
+    private readonly Dictionary<int, int> usageBalances = new();
+    private PlanInfo[] allPlans = [];
+    private string? errorMessage;
+    private string? statusMessage;
+
+    private PlanChangePreviewInfo? preview;
+    private int previewSubscriptionId;
+
+    private static readonly (string Action, string Timing, string Label)[] LifecycleActions =
+    [
+        ("pause", "immediate", "Pause"),
+        ("resume", "immediate", "Resume"),
+        ("cancel", "end_of_period", "Cancel at period end"),
+        ("cancel", "immediate", "Cancel now"),
+        ("reactivate", "immediate", "Reactivate"),
+    ];
+
+    [SupplyParameterFromForm] public int? UsageSubscriptionId { get; set; }
+    [SupplyParameterFromForm] public decimal? UsageQuantity { get; set; }
+    [SupplyParameterFromForm] public string? UsageMemo { get; set; }
+
+    [SupplyParameterFromForm] public int? LifecycleSubscriptionId { get; set; }
+    [SupplyParameterFromForm] public string? LifecycleAction { get; set; }
+    [SupplyParameterFromForm] public string? LifecycleTiming { get; set; }
+
+    [SupplyParameterFromForm] public int? ChangeSubscriptionId { get; set; }
+    [SupplyParameterFromForm] public string? ChangeTarget { get; set; }
+    [SupplyParameterFromForm] public string? ChangeTiming { get; set; }
+    [SupplyParameterFromForm] public long? ExpectedCharge { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            allPlans = await Subscriptions.GetPlansAsync();
+            subscriptions = await Subscriptions.GetMineAsync();
+            usageBalances.Clear();
+            foreach (var sub in subscriptions)
+            {
+                try
+                {
+                    var usage = await Subscriptions.GetUsageAsync(sub.SubscriptionId);
+                    if (usage is not null)
+                    {
+                        usageBalances[sub.SubscriptionId] = usage.PeriodToDateBalance;
+                    }
+                }
+                catch { /* usage read is best-effort for display */ }
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Could not load subscriptions: {ex.Message}";
+        }
+    }
+
+    private PlanInfo[] OtherPlans(string currentHandle)
+        => allPlans.Where(p => !string.Equals(p.Handle, currentHandle, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    private async Task ReportUsageAsync()
+    {
+        try
+        {
+            var result = await Subscriptions.ReportUsageAsync(UsageSubscriptionId!.Value,
+                UsageQuantity ?? 1, UsageMemo);
+            statusMessage = result?.Message ?? "Usage recorded.";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Report usage failed: {ex.Message}";
+        }
+        await LoadAsync();
+    }
+
+    private async Task LifecycleAsync()
+    {
+        try
+        {
+            var result = await Subscriptions.LifecycleAsync(LifecycleSubscriptionId!.Value,
+                LifecycleAction!, LifecycleTiming ?? "immediate", null);
+            statusMessage = $"Subscription {result?.SubscriptionId}: {result?.OldState} → {result?.NewState}.";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Lifecycle action failed: {ex.Message}";
+        }
+        await LoadAsync();
+    }
+
+    private async Task PreviewPlanChangeAsync()
+    {
+        try
+        {
+            previewSubscriptionId = ChangeSubscriptionId!.Value;
+            preview = await Subscriptions.PreviewPlanChangeAsync(previewSubscriptionId, ChangeTarget!, ChangeTiming ?? "now");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Preview failed: {ex.Message}";
+        }
+        await LoadAsync();
+    }
+
+    private async Task CommitPlanChangeAsync()
+    {
+        try
+        {
+            var result = await Subscriptions.CommitPlanChangeAsync(ChangeSubscriptionId!.Value,
+                ChangeTarget!, ChangeTiming ?? "now", ExpectedCharge);
+            statusMessage = $"Plan changed: {result?.OldProductHandle} → {result?.NewProductHandle} ({result?.Timing}).";
+            preview = null;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Plan change failed: {ex.Message}";
+        }
+        await LoadAsync();
+    }
+}

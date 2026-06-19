@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "acp-maxio-advanced-billing-csharp": {
+      "type": "http",
+      "url": "https://chatbotapi.apimatic.io/mcp/9dbcd58a-8e31-4c13-8b95-16bef3b705f0/csharp"
+    }
+  }
+}

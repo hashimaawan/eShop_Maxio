@@ -10,6 +10,7 @@
                 new ApiResource("orders", "Orders Service"),
                 new ApiResource("basket", "Basket Service"),
                 new ApiResource("webhooks", "Webhooks registration Service"),
+                new ApiResource("subscriptions", "Subscriptions Service"),
             };
         }
 
@@ -22,6 +23,7 @@
                 new ApiScope("orders", "Orders Service"),
                 new ApiScope("basket", "Basket Service"),
                 new ApiScope("webhooks", "Webhooks registration Service"),
+                new ApiScope("subscriptions", "Subscriptions Service"),
             };
         }
 
@@ -104,7 +106,8 @@
                         "orders",
                         "basket",
                         "webshoppingagg",
-                        "webhooks"
+                        "webhooks",
+                        "subscriptions"
                     },
                     AccessTokenLifetime = 60*60*2, // 2 hours
                     IdentityTokenLifetime= 60*60*2 // 2 hours
@@ -185,6 +188,50 @@
                     {
                         "webhooks"
                     }
+                },
+                new Client
+                {
+                    ClientId = "subscriptionsswaggerui",
+                    ClientName = "Subscriptions Swagger UI",
+                    AllowedGrantTypes = GrantTypes.Implicit,
+                    AllowAccessTokensViaBrowser = true,
+
+                    RedirectUris = { $"{configuration["SubscriptionsApiClient"]}/swagger/oauth2-redirect.html" },
+                    PostLogoutRedirectUris = { $"{configuration["SubscriptionsApiClient"]}/swagger/" },
+
+                    AllowedScopes =
+                    {
+                        "subscriptions"
+                    }
+                },
+                // DEV/TEST ONLY: lets Postman obtain a real user access token via
+                // Authorization Code + PKCE (public client, no secret). Safe to remove for production.
+                new Client
+                {
+                    ClientId = "postman",
+                    ClientName = "Postman Test Client",
+                    AllowedGrantTypes = GrantTypes.Code,
+                    RequirePkce = true,
+                    RequireClientSecret = false,
+                    RequireConsent = false,
+                    AllowOfflineAccess = true,
+                    AllowAccessTokensViaBrowser = true,
+                    AlwaysIncludeUserClaimsInIdToken = true,
+                    RedirectUris =
+                    {
+                        "https://oauth.pstmn.io/v1/callback",
+                        "https://oauth.pstmn.io/v1/browser-callback"
+                    },
+                    PostLogoutRedirectUris = { "https://oauth.pstmn.io/v1/callback" },
+                    AllowedScopes =
+                    {
+                        IdentityServerConstants.StandardScopes.OpenId,
+                        IdentityServerConstants.StandardScopes.Profile,
+                        "subscriptions",
+                        "orders",
+                        "basket"
+                    },
+                    AccessTokenLifetime = 60*60*2 // 2 hours
                 }
             };
         }

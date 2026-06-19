@@ -16,6 +16,7 @@
     <Project Path="src/WebApp/WebApp.csproj" />
     <Project Path="src/WebhookClient/WebhookClient.csproj" />
     <Project Path="src/Webhooks.API/Webhooks.API.csproj" />
+    <Project Path="src/Subscriptions.API/Subscriptions.API.csproj" />
     <Project Path="src/WebAppComponents/WebAppComponents.csproj" />
     <Project Path="src/HybridApp/HybridApp.csproj" />
     <Project Path="src/ClientApp/ClientApp.csproj" />
